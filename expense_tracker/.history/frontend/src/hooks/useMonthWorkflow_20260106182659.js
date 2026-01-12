@@ -1,0 +1,187 @@
+import { useMemo, useEffect, useState } from "react";
+import { categoryShareExceeded } from "../rules/categoryShareExceeded";
+import { categoryMonthOverMonthSpike } from "../rules/categoryMonthOverMonthSpike";
+import { missingExpectedCategory } from "../rules/missingExpectedCategory";
+import { daySpendSpike } from "../rules/daySpendSpike";
+import { missingWeekdaySpend } from "../rules/missingWeekdaySpend";
+
+
+const REVIEW_STORAGE_KEY = "reviewedMonths";
+
+const loadReviewedMonths = () => {
+  try {
+    return JSON.parse(localStorage.getItem(REVIEW_STORAGE_KEY)) || {};
+  } catch {
+    return {};
+  }
+};
+
+const saveReviewedMonths = (data) => {
+  localStorage.setItem(REVIEW_STORAGE_KEY, JSON.stringify(data));
+};
+
+const deriveMonthStatus = (month, activeAlerts, reviewedMonths) => {
+  const hasCritical = activeAlerts.some(
+    (a) => a.severity === "critical"
+  );
+
+  if (hasCritical) return "blocked";
+
+  const hasWarning = activeAlerts.some(
+    (a) => a.severity === "warning"
+  );
+
+  if (hasWarning) return "warning";
+
+  if (reviewedMonths[month]) return "reviewed";
+
+  return "clean";
+};
+
+export function useMonthWorkflow({
+  expenses,
+  monthlyTotals,
+  acknowledged,
+  expectedCategories,
+  selectedMonth,
+  selectedYear,
+}) {
+  const today = new Date();
+
+  const currentMonth = `${selectedYear}-${String(
+    selectedMonth + 1
+  ).padStart(2, "0")}`;
+
+  const [reviewedMonths, setReviewedMonths] = useState(
+    loadReviewedMonths()
+  );
+  const [unreviewNotice, setUnreviewNotice] = useState(null);
+
+  useEffect(() => {
+    saveReviewedMonths(reviewedMonths);
+  }, [reviewedMonths]);
+
+  useEffect(() => {
+    setUnreviewNotice(null);
+  }, [currentMonth]);
+
+  const getPreviousMonthKey = (month) => {
+    const [year, m] = month.split("-").map(Number);
+    const date = new Date(year, m - 1);
+    date.setMonth(date.getMonth() - 1);
+    return date.toISOString().slice(0, 7);
+  };
+
+  const previousMonthKey = getPreviousMonthKey(currentMonth);
+  const previousMonthTotals =
+    monthlyTotals[previousMonthKey] || null;
+
+  const monthState = useMemo(() => {
+    const monthlyExpenses = expenses.filter((e) =>
+      e.date.startsWith(currentMonth)
+    );
+
+    const overall = monthlyExpenses.reduce(
+      (sum, e) => sum + e.amount,
+      0
+    );
+
+    const byCategory = {};
+    for (const e of monthlyExpenses) {
+      byCategory[e.category] =
+        (byCategory[e.category] || 0) + e.amount;
+    }
+
+    const rules = [
+      ...categoryShareExceeded(
+        {
+          month: currentMonth,
+          expenses: monthlyExpenses,
+          totals: { overall, byCategory },
+        },
+        40
+      ),
+      ...categoryMonthOverMonthSpike(
+        {
+          month: currentMonth,
+          totals: { byCategory },
+        },
+        previousMonthTotals,
+        50,
+        500
+      ),
+      ...missingExpectedCategory(
+        {
+          totals: { byCategory },
+        },
+        expectedCategories
+      ),
+      ...daySpendSpike({ month: currentMonth, expenses: monthlyExpenses },
+        500),
+        ...missingWeekdaySpend(
+            { month: currentMonth, expenses: monthlyExpenses },
+            5
+          ),
+    ];
+
+    return {
+      month: currentMonth,
+      expenses: monthlyExpenses,
+      totals: { overall, byCategory },
+      rules,
+    };
+  }, [expenses, currentMonth, previousMonthTotals, expectedCategories]);
+  
+
+  const activeAlerts = monthState.rules.filter((rule) => {
+    const key = `${monthState.month}|${rule.ruleId}|${
+      rule.evidence?.category || "global"
+    }`;
+    return !acknowledged[key];
+  });
+
+  const hasCriticalAlerts = activeAlerts.some(
+    (a) => a.severity === "critical"
+  );
+
+  const canReviewMonth = !hasCriticalAlerts;
+
+  const monthStatus = deriveMonthStatus(
+    monthState.month,
+    activeAlerts,
+    reviewedMonths
+  );
+
+  const markMonthReviewed = () => {
+    setReviewedMonths((prev) => ({
+      ...prev,
+      [currentMonth]: true,
+    }));
+    setUnreviewNotice(null);
+  };
+
+  const autoUnreviewMonthIfNeeded = (month) => {
+    setReviewedMonths((prev) => {
+      if (!prev[month]) return prev;
+      const next = { ...prev };
+      delete next[month];
+      return next;
+    });
+
+    setUnreviewNotice(
+      "This month was unmarked as reviewed because expenses were modified."
+    );
+  };
+
+  return {
+    currentMonth,
+    monthState,
+    activeAlerts,
+    monthStatus,
+    canReviewMonth,
+    reviewedMonths,
+    unreviewNotice,
+    markMonthReviewed,
+    autoUnreviewMonthIfNeeded,
+  };
+}

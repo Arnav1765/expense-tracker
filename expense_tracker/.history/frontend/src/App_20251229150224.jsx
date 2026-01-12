@@ -1,0 +1,163 @@
+import { useEffect, useState } from "react";
+
+/* ===== Chart.js setup ===== */
+import {
+  Chart as ChartJS,
+  CategoryScale,
+  LinearScale,
+  LineElement,
+  PointElement,
+  ArcElement,
+  Tooltip,
+  Legend,
+} from "chart.js";
+
+import { Pie, Line } from "react-chartjs-2";
+
+ChartJS.register(
+  CategoryScale,
+  LinearScale,
+  LineElement,
+  PointElement,
+  ArcElement,
+  Tooltip,
+  Legend
+);
+
+function App() {
+  const [expenses, setExpenses] = useState([]);
+  const [categoryTotals, setCategoryTotals] = useState({});
+  const [monthlyTotals, setMonthlyTotals] = useState({});
+  const [editingId, setEditingId] = useState(null);
+  const handleEdit = (expense) => {
+    setForm({
+      amount: expense.amount,
+      category: expense.category,
+      description: expense.description || "",
+      date: expense.date,
+    });
+    setEditingId(expense.id);
+  };
+  
+  const [form, setForm] = useState({
+    amount: "",
+    category: "",
+    description: "",
+    date: "",
+  });
+
+  const fetchExpenses = () => {
+    fetch("http://127.0.0.1:8000/expenses")
+      .then((res) => res.json())
+      .then(setExpenses)
+      .catch(console.error);
+  };
+
+  const handleDelete = (id) => {
+    fetch(`http://127.0.0.1:8000/expenses/${id}`, {
+      method: "DELETE",
+    }).then(() => {
+      fetchExpenses();
+      fetchAnalytics();
+    });
+  };
+  
+
+  const fetchAnalytics = () => {
+    fetch("http://127.0.0.1:8000/analytics/categories")
+      .then((res) => res.json())
+      .then(setCategoryTotals)
+      .catch(console.error);
+
+    fetch("http://127.0.0.1:8000/analytics/monthly")
+      .then((res) => res.json())
+      .then(setMonthlyTotals)
+      .catch(console.error);
+  };
+
+  useEffect(() => {
+    fetchExpenses();
+    fetchAnalytics();
+  }, []);
+
+  const handleChange = (e) => {
+    setForm({ ...form, [e.target.name]: e.target.value });
+  };
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+
+    fetch("http://127.0.0.1:8000/expenses", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...form,
+        amount: Number(form.amount),
+      }),
+    }).then(() => {
+      setForm({ amount: "", category: "", description: "", date: "" });
+      fetchExpenses();
+      fetchAnalytics();
+    });
+  };
+
+  const categoryChartData = {
+    labels: Object.keys(categoryTotals),
+    datasets: [
+      {
+        label: "Expenses by Category",
+        data: Object.values(categoryTotals),
+      },
+    ],
+  };
+
+  const monthlyChartData = {
+    labels: Object.keys(monthlyTotals),
+    datasets: [
+      {
+        label: "Monthly Expenses",
+        data: Object.values(monthlyTotals),
+      },
+    ],
+  };
+
+  return (
+    <div style={{ padding: "2rem", fontFamily: "Arial, sans-serif" }}>
+      <h1>Expense Tracker</h1>
+
+      <h2>Add Expense</h2>
+      <form onSubmit={handleSubmit}>
+        <input type="date" name="date" value={form.date} onChange={handleChange} required />
+        <input type="text" name="category" placeholder="Category" value={form.category} onChange={handleChange} required />
+        <input type="text" name="description" placeholder="Description" value={form.description} onChange={handleChange} />
+        <input type="number" name="amount" placeholder="Amount" value={form.amount} onChange={handleChange} required />
+        <button type="submit">Add</button>
+      </form>
+
+      <h2>Expenses</h2>
+      <ul>
+        {expenses.map((e) => (
+          <li key={e.id}>
+            {e.date} — {e.category} — ₹{e.amount}
+            {" "}
+            <button onClick={() => handleDelete(e.id)}>
+              Delete
+            </button>
+          </li>
+        ))}
+      </ul>
+
+
+      <h2>Analytics</h2>
+      <div style={{ maxWidth: "400px" }}>
+        <Pie data={categoryChartData} />
+      </div>
+
+      <div style={{ maxWidth: "500px", marginTop: "2rem" }}>
+        <Line data={monthlyChartData} />
+      </div>
+    </div>
+  );
+}
+
+export default App;
